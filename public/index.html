@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0d10">
+  <title>cool-CCTV · Camera</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="wrap">
+    <header class="brand">
+      <span class="rec-dot" aria-hidden="true"></span>
+      <h1>cool-CCTV</h1>
+    </header>
+
+    <section id="idle" class="panel">
+      <h2>Use this device as a camera</h2>
+      <p class="muted">Start the camera, then send the invite link to the device you'll watch from.
+        Only one person can watch at a time.</p>
+      <button id="start" class="btn primary" type="button">Start camera</button>
+      <p id="start-error" class="error" role="alert" hidden></p>
+      <p class="tip">Keep this device plugged in with this page open and on screen.</p>
+    </section>
+
+    <section id="live" class="panel" hidden>
+      <div class="video-box">
+        <video id="preview" autoplay playsinline muted></video>
+        <span id="status" class="badge">Connecting…</span>
+      </div>
+      <p id="note" class="note" hidden></p>
+
+      <div class="room">
+        <div>
+          <span class="label">Room code</span>
+          <span id="code" class="code"></span>
+        </div>
+        <label class="label" for="link">Invite link</label>
+        <div class="link-row">
+          <input id="link" type="text" readonly>
+          <button id="copy" class="btn" type="button">Copy</button>
+          <button id="share" class="btn" type="button" hidden>Share</button>
+        </div>
+        <p class="muted small">Anyone with this link can watch. Share it only with yourself or people you trust.</p>
+      </div>
+
+      <div class="actions">
+        <button id="switch" class="btn" type="button">Switch camera</button>
+        <button id="stop" class="btn danger" type="button">Stop</button>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="/camera.js"></script>
+</body>
+</html>

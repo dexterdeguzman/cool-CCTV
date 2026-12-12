@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0d10">
+  <meta name="referrer" content="no-referrer">
+  <title>cool-CCTV · Watch</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="watch">
+  <main class="wrap">
+    <header class="brand">
+      <span class="rec-dot" aria-hidden="true"></span>
+      <h1>cool-CCTV</h1>
+      <span id="room-code" class="muted small"></span>
+    </header>
+
+    <section class="panel">
+      <div id="video-box" class="video-box">
+        <video id="video" autoplay playsinline muted></video>
+        <span id="status" class="badge">Connecting…</span>
+        <p id="message" class="message" role="status">Connecting…</p>
+      </div>
+      <div class="actions">
+        <button id="mute" class="btn" type="button">Unmute</button>
+        <button id="fullscreen" class="btn" type="button">Fullscreen</button>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="/watch.js"></script>
+</body>
+</html>
