@@ -51,11 +51,21 @@ export class RoomRegistry {
       return { ok: true };
     }
     if (!timingSafeEqual(room.passwordHash, hash(password))) return { ok: false, error: 'bad-password' };
-    if (room.camera && room.camera !== camera) this.handles.delete(room.camera);
+    let released = null;
+    if (room.camera && room.camera !== camera) {
+      // Another socket still holds this room (stale connection or second tab): take over,
+      // and release the watcher so it rebuilds its connection with the new camera.
+      this.handles.delete(room.camera);
+      if (room.watcher) {
+        released = room.watcher;
+        this.handles.delete(room.watcher);
+        room.watcher = null;
+      }
+    }
     room.camera = camera;
     room.cameraGoneAt = null;
     this.handles.set(camera, { code, role: 'camera' });
-    return { ok: true };
+    return released ? { ok: true, released } : { ok: true };
   }
 
   joinRoom(code, password, watcher, ip) {
@@ -68,8 +78,9 @@ export class RoomRegistry {
     if (!room || !room.camera) return { ok: false, error: 'no-camera' };
 
     if (!timingSafeEqual(room.passwordHash, hash(password))) {
-      const a = this.attempts.get(key) ?? { count: 0, until: 0 };
+      const a = this.attempts.get(key) ?? { count: 0, until: 0, lastAt: 0 };
       a.count += 1;
+      a.lastAt = this.now();
       if (a.count >= this.maxBadAttempts) a.until = this.now() + this.lockoutMs;
       this.attempts.set(key, a);
       return { ok: false, error: 'bad-password' };
@@ -112,7 +123,7 @@ export class RoomRegistry {
       }
     }
     for (const [key, a] of this.attempts) {
-      if (a.until && a.until <= now) this.attempts.delete(key);
+      if (a.until ? a.until <= now : now - a.lastAt >= this.lockoutMs) this.attempts.delete(key);
     }
   }
 
@@ -131,6 +142,8 @@ export class RoomRegistry {
 
   #deleteRoom(room) {
     this.rooms.delete(room.code);
+    const prefix = `${room.code}|`;
+    for (const key of this.attempts.keys()) if (key.startsWith(prefix)) this.attempts.delete(key);
     if (room.camera) this.handles.delete(room.camera);
     if (room.watcher) this.handles.delete(room.watcher);
   }

@@ -134,8 +134,7 @@ test('resume replaces a still-attached stale camera handle', () => {
   const cam = {}, cam2 = {}, w = {};
   const { code, password } = reg.createRoom(cam);
   reg.joinRoom(code, password, w, IP);
-  assert.deepEqual(reg.resumeRoom(code, password, cam2), { ok: true });
-  assert.equal(reg.peerOf(w), cam2);
+  assert.deepEqual(reg.resumeRoom(code, password, cam2), { ok: true, released: w });
   assert.equal(reg.leave(cam), null);
 });
 
@@ -155,4 +154,32 @@ test('join with non-string inputs does not throw', () => {
   const { code } = reg.createRoom({});
   assert.equal(reg.joinRoom(code, undefined, {}, IP).error, 'bad-password');
   assert.equal(reg.joinRoom(undefined, undefined, {}, IP).error, 'no-camera');
+});
+
+test('failed attempts for a room are forgotten when the room is deleted', () => {
+  const { reg } = setup();
+  const { code } = reg.createRoom({});
+  for (let i = 0; i < 5; i++) reg.joinRoom(code, 'bad', {}, `10.0.0.${i}`);
+  reg.endRoom(code);
+  assert.equal(reg.attempts.size, 0);
+});
+
+test('sweep forgets stale sub-threshold attempts after the lockout window', () => {
+  const { reg, clock } = setup();
+  const { code } = reg.createRoom({});
+  reg.joinRoom(code, 'bad', {}, IP);
+  clock.t += 15 * 60_000;
+  reg.sweep();
+  assert.equal(reg.attempts.size, 0);
+});
+
+test('resume over a live camera handle releases the watcher', () => {
+  const { reg } = setup();
+  const cam = {}, cam2 = {}, w = {};
+  const { code, password } = reg.createRoom(cam);
+  reg.joinRoom(code, password, w, IP);
+  const res = reg.resumeRoom(code, password, cam2);
+  assert.deepEqual(res, { ok: true, released: w });
+  assert.equal(reg.peerOf(cam2), null);
+  assert.equal(reg.peerOf(w), null);
 });

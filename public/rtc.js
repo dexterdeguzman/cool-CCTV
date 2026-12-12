@@ -1,18 +1,5 @@
 // WebRTC helpers shared by the camera and watcher pages.
 
-let cachedConfig = null;
-
-export async function getIceConfig() {
-  if (cachedConfig) return cachedConfig;
-  try {
-    const res = await fetch('/config');
-    cachedConfig = await res.json();
-  } catch {
-    cachedConfig = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
-  }
-  return cachedConfig;
-}
-
 /**
  * Creates a peer connection wired to the signaling client.
  * Call pc.close() (and it detaches itself from signal) when done.

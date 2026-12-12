@@ -1,8 +1,9 @@
 import { SignalClient } from './signal.js';
-import { getIceConfig, createPeer } from './rtc.js';
+import { createPeer } from './rtc.js';
 
 const STORAGE_KEY = 'cctv.room';
 const $ = (id) => document.getElementById(id);
+const VIDEO = { width: { ideal: 1280 }, height: { ideal: 720 } };
 
 let signal = null;
 let stream = null;
@@ -10,6 +11,8 @@ let peer = null;
 let facingMode = 'environment';
 let wakeLock = null;
 let room = null; // { code, password }
+let iceConfig = { iceServers: [] };
+let switching = false;
 
 function loadRoom() {
   try { return JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch { return null; }
@@ -25,11 +28,36 @@ function showError(text) {
   $('start-error').hidden = !text;
 }
 
-async function getStream() {
-  return navigator.mediaDevices.getUserMedia({
-    video: { facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
-    audio: true,
-  });
+function showNote(text) {
+  $('note').textContent = text;
+  $('note').hidden = !text;
+}
+
+function videoConstraints(mode) {
+  return { ...VIDEO, facingMode: mode };
+}
+
+/** Camera + mic if possible; falls back to camera only when the mic is missing or blocked. */
+async function openStream() {
+  try {
+    return { stream: await navigator.mediaDevices.getUserMedia({ video: videoConstraints(facingMode), audio: true }), audio: true };
+  } catch (err) {
+    if (err?.name === 'NotReadableError') throw err;
+    const video = await navigator.mediaDevices.getUserMedia({ video: videoConstraints(facingMode) });
+    return { stream: video, audio: false };
+  }
+}
+
+function startErrorMessage(err) {
+  switch (err?.name) {
+    case 'NotFoundError':
+    case 'OverconstrainedError':
+      return 'No camera was found on this device.';
+    case 'NotReadableError':
+      return 'The camera is being used by another app. Close it and try again.';
+    default:
+      return 'Camera access was blocked. Allow camera access for this site and try again.';
+  }
 }
 
 async function start() {
@@ -39,29 +67,34 @@ async function start() {
     return;
   }
   $('start').disabled = true;
+  let opened;
   try {
-    stream = await getStream();
+    opened = await openStream();
   } catch (err) {
     $('start').disabled = false;
-    showError(err?.name === 'NotFoundError'
-      ? 'No camera was found on this device.'
-      : 'Camera access was blocked. Allow camera and microphone for this site and try again.');
+    showError(startErrorMessage(err));
     return;
   }
+  stream = opened.stream;
+  watchVideoTrack(stream.getVideoTracks()[0]);
+  showNote(opened.audio ? '' : 'No microphone access — streaming video only.');
   $('preview').srcObject = stream;
   $('idle').hidden = true;
   $('live').hidden = false;
   setStatus('Connecting…');
   requestWakeLock();
 
-  signal = new SignalClient();
-  signal.addEventListener('open', registerRoom);
-  signal.addEventListener('close', () => { closePeer(); setStatus('Reconnecting…', 'warn'); });
-  signal.addEventListener('created', onCreated);
-  signal.addEventListener('error', onServerError);
-  signal.addEventListener('watcher-joined', onWatcherJoined);
-  signal.addEventListener('peer-left', () => { closePeer(); setStatus('Waiting for watcher'); });
-  signal.connect();
+  const client = new SignalClient();
+  signal = client;
+  // Ignore events from a client that has since been stopped or replaced.
+  const on = (type, fn) => client.addEventListener(type, (e) => { if (signal === client) fn(e); });
+  on('open', registerRoom);
+  on('close', () => { closePeer(); setStatus('Reconnecting…', 'warn'); });
+  on('created', onCreated);
+  on('error', onServerError);
+  on('watcher-joined', onWatcherJoined);
+  on('peer-left', () => { closePeer(); setStatus('Waiting for watcher'); });
+  client.connect();
 }
 
 function registerRoom() {
@@ -71,8 +104,9 @@ function registerRoom() {
 }
 
 function onCreated(e) {
-  const { code, password } = e.detail;
+  const { code, password, iceServers } = e.detail;
   room = { code, password };
+  if (Array.isArray(iceServers)) iceConfig = { iceServers };
   localStorage.setItem(STORAGE_KEY, JSON.stringify(room));
   $('code').textContent = code;
   $('link').value = `${location.origin}/w/${code}#k=${password}`;
@@ -81,6 +115,12 @@ function onCreated(e) {
 
 function onServerError(e) {
   const { error } = e.detail;
+  if (error === 'replaced') {
+    // The same room was started in another tab or window: let that one have it.
+    teardown();
+    showError('This camera is now running in another tab or window.');
+    return;
+  }
   if (error === 'bad-password' || error === 'bad-request') {
     // Saved room can't be resumed (code was claimed by someone else) — start fresh.
     room = null;
@@ -90,10 +130,9 @@ function onServerError(e) {
 }
 
 async function onWatcherJoined() {
-  const config = await getIceConfig();
   closePeer();
   if (!stream) return;
-  const pc = createPeer(config, signal, {
+  const pc = createPeer(iceConfig, signal, {
     onState: (state) => {
       if (pc !== peer) return;
       if (state === 'connected') setStatus('Watcher connected', 'live');
@@ -103,55 +142,110 @@ async function onWatcherJoined() {
   peer = pc;
   for (const track of stream.getTracks()) pc.addTrack(track, stream);
   setStatus('Watcher connecting…');
-  await pc.setLocalDescription(await pc.createOffer());
-  signal.send({ type: 'signal', data: { description: pc.localDescription.toJSON() } });
+  try {
+    const offer = await pc.createOffer();
+    if (pc !== peer) return;
+    await pc.setLocalDescription(offer);
+    if (pc !== peer) return;
+    signal.send({ type: 'signal', data: { description: pc.localDescription.toJSON() } });
+  } catch (err) {
+    if (pc === peer) console.warn('offer failed', err);
+  }
 }
 
 function closePeer() {
   if (peer) { peer.close(); peer = null; }
 }
 
-async function switchCamera() {
-  const next = facingMode === 'environment' ? 'user' : 'environment';
-  let newTrack;
-  try {
-    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: next } });
-    newTrack = s.getVideoTracks()[0];
-  } catch {
-    return; // only one camera, or blocked — keep the current one
-  }
-  facingMode = next;
+/** Puts a new video track in the stream, the preview and the live connection. */
+async function useVideoTrack(newTrack) {
   const oldTrack = stream.getVideoTracks()[0];
-  const sender = peer?.getSenders().find((s) => s.track?.kind === 'video');
-  if (sender) await sender.replaceTrack(newTrack);
-  stream.removeTrack(oldTrack);
+  if (oldTrack) { stream.removeTrack(oldTrack); oldTrack.onended = null; oldTrack.stop(); }
   stream.addTrack(newTrack);
-  oldTrack.stop();
+  watchVideoTrack(newTrack);
   $('preview').srcObject = stream;
+  const senders = peer?.getSenders() ?? [];
+  const sender = senders.find((s) => s.track?.kind === 'video') ?? senders.find((s) => !s.track);
+  if (sender) await sender.replaceTrack(newTrack).catch(() => {});
 }
 
-function stop() {
-  signal?.send({ type: 'stop' });
+async function openVideoTrack(mode) {
+  const s = await navigator.mediaDevices.getUserMedia({ video: videoConstraints(mode) });
+  return s.getVideoTracks()[0];
+}
+
+/** If the camera stops on its own (another app took it, OS paused it), try to get it back. */
+function watchVideoTrack(track) {
+  track.onended = async () => {
+    if (!stream || switching) return;
+    setStatus('Camera interrupted — restarting…', 'warn');
+    try {
+      await useVideoTrack(await openVideoTrack(facingMode));
+      setStatus(peer?.connectionState === 'connected' ? 'Watcher connected' : 'Waiting for watcher',
+        peer?.connectionState === 'connected' ? 'live' : '');
+    } catch {
+      setStatus('Camera stopped — tap Stop, then Start camera', 'error');
+    }
+  };
+}
+
+async function switchCamera() {
+  if (!stream || switching) return;
+  switching = true;
+  $('switch').disabled = true;
+  const previous = facingMode;
+  const next = previous === 'environment' ? 'user' : 'environment';
+  // Many phones can't open two cameras at once, so release the current one first.
+  const oldTrack = stream.getVideoTracks()[0];
+  if (oldTrack) { oldTrack.onended = null; oldTrack.stop(); }
+  try {
+    await useVideoTrack(await openVideoTrack(next));
+    facingMode = next;
+  } catch {
+    try {
+      await useVideoTrack(await openVideoTrack(previous));
+    } catch {
+      setStatus('Camera stopped — tap Stop, then Start camera', 'error');
+    }
+  } finally {
+    switching = false;
+    $('switch').disabled = false;
+  }
+}
+
+/** Ends the local session without touching the saved room. */
+function teardown() {
   signal?.close();
   signal = null;
   closePeer();
-  stream?.getTracks().forEach((t) => t.stop());
+  stream?.getTracks().forEach((t) => { t.onended = null; t.stop(); });
   stream = null;
   room = null;
-  localStorage.removeItem(STORAGE_KEY);
   wakeLock?.release().catch(() => {});
   wakeLock = null;
   $('preview').srcObject = null;
   $('code').textContent = '';
   $('link').value = '';
+  showNote('');
   $('live').hidden = true;
   $('idle').hidden = false;
   $('start').disabled = false;
 }
 
+function stop() {
+  signal?.send({ type: 'stop' });
+  localStorage.removeItem(STORAGE_KEY);
+  teardown();
+}
+
 async function requestWakeLock() {
+  if (!('wakeLock' in navigator)) {
+    showNote([$('note').textContent, 'This browser may let the screen sleep — turn off auto-lock in settings.']
+      .filter(Boolean).join(' '));
+    return;
+  }
   try {
-    wakeLock = await navigator.wakeLock?.request('screen');
+    wakeLock = await navigator.wakeLock.request('screen');
   } catch {
     wakeLock = null;
   }

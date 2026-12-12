@@ -47,6 +47,7 @@ html, body {
 .small { font-size: 0.85rem; }
 .tip { color: var(--muted); font-size: 0.9rem; margin: 16px 0 0; }
 .error { color: var(--danger); margin: 12px 0 0; }
+.note { color: var(--warn); font-size: 0.9rem; margin: 10px 0 0; }
 
 .btn {
   appearance: none;

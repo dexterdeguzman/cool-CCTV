@@ -4,7 +4,6 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { RoomRegistry } from './rooms.js';
 import { attachSignaling } from './signaling.js';
-import { iceConfig } from './config.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
@@ -47,6 +46,10 @@ async function onRequest(req, res) {
     res.writeHead(405).end();
     return;
   }
+  const rawPath = String(req.url).split('?')[0];
+  // Watcher links are served before decoding so a mangled code still gets the page,
+  // which then explains the link is invalid.
+  if (/^\/w\/[^/]+\/?$/.test(rawPath)) return serveFile(res, 'watch.html');
   let pathname;
   try {
     pathname = decodeURIComponent(new URL(req.url, 'http://x').pathname);
@@ -57,13 +60,7 @@ async function onRequest(req, res) {
     res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok');
     return;
   }
-  if (pathname === '/config') {
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    res.end(JSON.stringify(iceConfig()));
-    return;
-  }
   if (pathname === '/') return serveFile(res, 'index.html');
-  if (/^\/w\/[^/]+\/?$/.test(pathname)) return serveFile(res, 'watch.html');
   return serveFile(res, pathname.slice(1));
 }
 

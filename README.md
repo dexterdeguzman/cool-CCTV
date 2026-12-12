@@ -45,7 +45,7 @@ Video goes straight between the two devices. Some mobile carriers and office net
 | `TURN_USERNAME` | `…` |
 | `TURN_CREDENTIAL` | `…` |
 
-No code change is needed. The pages pick it up from `/config`.
+No code change is needed. The server sends the relay details only to the camera and to a watcher who has the right password, never to the public. Anyone with the invite link can still read them, so prefer a relay with per-user limits or short-lived credentials.
 
 ## Limitations
 

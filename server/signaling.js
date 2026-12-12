@@ -1,4 +1,5 @@
 import { WebSocketServer } from 'ws';
+import { iceConfig } from './config.js';
 
 const SWEEP_MS = 10_000;
 const HEARTBEAT_MS = 30_000;
@@ -8,9 +9,10 @@ function send(ws, msg) {
   if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
 }
 
-function clientIp(req) {
+export function clientIp(req) {
   const fwd = req.headers['x-forwarded-for'];
-  if (typeof fwd === 'string' && fwd.length) return fwd.split(',')[0].trim();
+  // Render's proxy appends the real client address; earlier entries are client-controlled.
+  if (typeof fwd === 'string' && fwd.length) return fwd.split(',').pop().trim();
   return req.socket.remoteAddress;
 }
 
@@ -19,7 +21,7 @@ export function attachSignaling(httpServer, registry) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
 
   httpServer.on('upgrade', (req, socket, head) => {
-    if (new URL(req.url, 'http://x').pathname !== '/ws') {
+    if (String(req.url).split('?')[0] !== '/ws') {
       socket.destroy();
       return;
     }
@@ -65,22 +67,24 @@ export function attachSignaling(httpServer, registry) {
       case 'create': {
         detach(ws);
         const { code, password } = registry.createRoom(ws);
-        send(ws, { type: 'created', code, password });
+        send(ws, { type: 'created', code, password, ...iceConfig() });
         return;
       }
       case 'resume': {
         detach(ws);
+        const previous = registry.rooms.get(msg.code)?.camera ?? null;
         const res = registry.resumeRoom(msg.code, msg.password, ws);
         if (!res.ok) { send(ws, { type: 'error', error: res.error }); return; }
-        send(ws, { type: 'created', code: msg.code, password: msg.password });
-        if (registry.peerOf(ws)) send(ws, { type: 'watcher-joined' });
+        send(ws, { type: 'created', code: msg.code, password: msg.password, ...iceConfig() });
+        if (previous && previous !== ws) send(previous, { type: 'error', error: 'replaced' });
+        if (res.released) send(res.released, { type: 'peer-left' });
         return;
       }
       case 'join': {
         if (registry.handles.get(ws)?.code !== msg.code) detach(ws);
         const res = registry.joinRoom(msg.code, msg.password, ws, ip);
         if (!res.ok) { send(ws, { type: 'error', error: res.error }); return; }
-        send(ws, { type: 'joined' });
+        send(ws, { type: 'joined', ...iceConfig() });
         send(registry.peerOf(ws), { type: 'watcher-joined' });
         return;
       }
